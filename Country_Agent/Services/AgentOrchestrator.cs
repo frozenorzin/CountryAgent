@@ -1,86 +1,56 @@
-﻿using System.Text.Json;
-using Country_Agent.Configuration;
-using Country_Agent.Data;
-using Country_Agent.Models;
+﻿using Country_Agent.Models;
+using Country_Agent.Security;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace Country_Agent.Services;
 
-public class AgentOrchestrator
+public sealed class AgentOrchestrator(
+    ILLMClient llmClient,
+    AuthorityVerifier authorityVerifier,
+    ICountryRepository countryRepository,
+    IMemoryCache cache)
 {
-    private readonly ILLMClient _llmClient;
-
-    private static readonly JsonSerializerOptions JsonOptions = new()
+    public async Task<object> ExecuteAsync(
+        PipelineContext context,
+        string normalizedPrompt,
+        int maxResults,
+        CancellationToken ct)
     {
-        PropertyNameCaseInsensitive = true
-    };
-
-    public AgentOrchestrator(ILLMClient llmClient)
-    {
-        _llmClient = llmClient;
-    }
-
-    public async Task<object> ProcessRequestAsync(string userPrompt)
-    {
-        // 1. Build policy prompt and call LLM
-        string policyPrompt = AgentInstructions.BuildPolicyPrompt(userPrompt);
-        string rawResponse = await _llmClient.GenerateResponseAsync(policyPrompt);
-
-        // 2. Clean up accidental markdown fences if Gemini adds them
-        string cleanedJson = rawResponse
-            .Replace("```json", "", StringComparison.OrdinalIgnoreCase)
-            .Replace("```", "")
-            .Trim();
-
-        // 3. Deserialize LLM decision
-        AgentDecision? decision;
-        try
+        var cacheKey = $"route:{normalizedPrompt}:{maxResults}";
+        if (!cache.TryGetValue(cacheKey, out AgentDecision? decision) || decision is null)
         {
-            decision = JsonSerializer.Deserialize<AgentDecision>(cleanedJson, JsonOptions);
+            decision = await llmClient.DecideAsync(context, normalizedPrompt, maxResults, ct);
+            cache.Set(cacheKey, decision, TimeSpan.FromMinutes(2));
         }
-        catch (JsonException)
+
+        var authority = authorityVerifier.Verify(context, decision, maxResults);
+        if (!authority.Allowed)
         {
             return new
             {
-                status = "DENY",
-                error = "Failed to parse LLM decision.",
-                rawResponse
+                context.CorrelationId,
+                Boundary = "Boundary3_Denied",
+                authority.Code,
+                authority.Reason,
+                decision.Confidence
             };
         }
 
-        if (decision is null)
+        var countries = authority.ResolvedAction switch
         {
-            return new { status = "DENY", error = "Empty decision from LLM." };
-        }
+            "RECOMMEND_COUNTRIES" => await countryRepository.RecommendAsync(normalizedPrompt, authority.EffectiveMaxResults, ct),
+            "GET_COUNTRIES" => await countryRepository.SearchAsync(null, authority.EffectiveMaxResults, ct),
+            _ => throw new InvalidOperationException("Authority verifier returned an unsupported action.")
+        };
 
-        // 4. Enforce policy threshold in C#
-        if (!string.Equals(decision.Status, "ALLOW", StringComparison.OrdinalIgnoreCase) ||
-            decision.Confidence < AgentInstructions.ConfidenceThreshold)
+        return new
         {
-            return new
-            {
-                status = "DENY",
-                confidence = decision.Confidence,
-                plan = decision.Plan,
-                reason = "Request did not meet the 90% policy threshold."
-            };
-        }
-
-        // 5. Trigger the approved task
-        return decision.Action.ToUpperInvariant() switch
-        {
-            "GET_COUNTRIES" => new
-            {
-                status = "ALLOW",
-                confidence = decision.Confidence,
-                action = decision.Action,
-                plan = decision.Plan,
-                data = CountryData.SampleData
-            },
-            _ => new
-            {
-                status = "DENY",
-                reason = $"Action '{decision.Action}' is not implemented."
-            }
+            context.CorrelationId,
+            Boundary = "Boundary5_Allowed",
+            Action = authority.ResolvedAction,
+            decision.Confidence,
+            decision.Rationale,
+            Countries = countries
         };
     }
 }

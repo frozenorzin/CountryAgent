@@ -1,12 +1,9 @@
-﻿namespace Country_Agent.Models
-{
-    public class AgentDecision
-    {
-        public string Status { get; set; } = "DENY";
-        public double Confidence { get; set; }
-        public string Action { get; set; } = "NONE";
-        public string Plan { get; set; } = string.Empty;
-     }
-   
-}
+﻿namespace Country_Agent.Models;
 
+public sealed class AgentDecision
+{
+    public string Action { get; init; } = "DENY";
+    public double Confidence { get; init; }
+    public string Rationale { get; init; } = "";
+    public int? MaxResults { get; init; }
+}

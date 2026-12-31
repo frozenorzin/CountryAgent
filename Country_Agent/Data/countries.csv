@@ -1,0 +1,8 @@
+SerialNumber,CountryId,CountryName,DescriptionShort,GeneralTemperature,GeneralClimate
+1,IND,India,Large tech hub with diverse cities and low living costs,24C-35C,Tropical and varied
+2,JPN,Japan,High safety and rail connectivity with strong urban amenities,10C-22C,Temperate
+3,ISL,Iceland,Low population density with volcanic and coastal landscapes,0C-11C,Subarctic
+4,PRT,Portugal,Popular European base for remote work and coastal living,13C-26C,Mediterranean
+5,MYS,Malaysia,Affordable hub with broad English usage and regional flights,25C-33C,Tropical
+6,DEU,Germany,Engineering-focused economy with structured work pathways,5C-20C,Temperate
+7,BRA,Brazil,Large South American market with lower daily costs,21C-31C,Tropical
